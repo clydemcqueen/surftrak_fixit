@@ -12,15 +12,12 @@ from loguru import logger
 
 import apm2
 
-EPOCH_START = datetime(1970, 1, 1)
-
-
 def m2r_datetime_to_epoch(datetime_str: str) -> float:
     """
-    Turn a mavlink2rest date string (with nanoseconds) into seconds-since-epoch, comparable to time.time()
+    Turn a mavlink2rest date string (with nanoseconds, UTC 'Z' or timezone offset)
+    into seconds-since-epoch, comparable to time.time().
     """
-    dt = datetime.strptime(datetime_str[0:-4] + 'Z', '%Y-%m-%dT%H:%M:%S.%fZ')
-    return (dt - EPOCH_START).total_seconds()
+    return datetime.fromisoformat(datetime_str).timestamp()
 
 
 def chars_to_str(param_id_chars: list[str]) -> str:

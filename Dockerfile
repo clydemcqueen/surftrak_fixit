@@ -1,17 +1,25 @@
-# We need gcc to install aiohttp, so we can't use slim
-FROM python:3.9-bullseye
+# Stage 1: build dependencies (gcc is needed on linux/arm/v7 to compile aiohttp)
+FROM python:3.12-bookworm AS builder
 
-# Copy the app
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
+
+# Stage 2: minimal runtime image
+FROM python:3.12-slim-bookworm
+
+COPY --from=builder /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+# Copy the app after dependencies so code edits don't invalidate the pip layer
 COPY app /app
-
-# Use pip as the build frontend
-COPY requirements.txt /app
-RUN python -m pip install -r /app/requirements.txt
 
 # For web app:
 EXPOSE 8080/tcp
 
-LABEL version="v1.0.0-beta.2"
+LABEL version="v1.1.0-beta.1-dev"
 
 # Reference:
 # https://blueos.cloud/docs/blueos/1.2/development/extensions
