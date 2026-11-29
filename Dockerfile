@@ -19,7 +19,7 @@ COPY app /app
 # For web app:
 EXPOSE 8080/tcp
 
-LABEL version="v1.1.0-beta.1-dev"
+LABEL version="v1.1.0"
 
 # Reference:
 # https://blueos.cloud/docs/blueos/1.2/development/extensions

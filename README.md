@@ -12,6 +12,11 @@ _Surftrak Fixit_ is a [BlueOS](https://docs.bluerobotics.com/ardusub-zola/softwa
 
 ## Releases
 
+### v1.1.0
+
+* Image is 5X smaller
+* Tests pass
+
 ### v1.1.0-beta.1
 
 * Bug fix: prb_bad_max should update RNGFND1_MAX_CM, not RNGFND1_ORIENT
