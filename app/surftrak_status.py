@@ -1,3 +1,4 @@
+import collections
 import time
 from typing import Optional
 
@@ -8,11 +9,13 @@ import apm2
 import mav_client
 
 MSG_TIMEOUT = 1.0
+RATE_WINDOW = 2.0
 
 
 class SensorModel(pydantic.BaseModel):
     distance: float = pydantic.Field(default=0.0)
     sq: int = pydantic.Field(default=0)
+    rate: Optional[float] = pydantic.Field(default=None)
 
 
 class StatusModel(pydantic.BaseModel):
@@ -76,6 +79,7 @@ class SurftrakStatus:
         self._mav.set_msg_frequency(apm2.MAVLINK_MSG_ID_GLOBAL_POSITION_INT)
         self._t_global_position_int: Optional[float] = None
         self._t_rangefinder: Optional[float] = None
+        self._sensor_samples: dict[tuple[int, int], collections.deque[tuple[float, int]]] = {}
 
     def msg_callback(self, msg: any):
         sys_id = msg['header']['system_id']
@@ -117,14 +121,58 @@ class SurftrakStatus:
                 self._status.btn_surftrak = param_id
                 return
 
+    def _measure_sensor_rate(self, key: tuple[int, int], msg: dict) -> Optional[float]:
+        """
+        Measure incoming DISTANCE_SENSOR rate (Hz) over a sliding window of RATE_WINDOW seconds
+        using mavlink2rest status.time (last_update, counter) samples.
+        """
+        time_info = msg.get('status', {}).get('time', {})
+        last_update_str = time_info.get('last_update')
+        counter = time_info.get('counter')
+        if last_update_str is None or counter is None:
+            return None
+
+        t = mav_client.m2r_datetime_to_epoch(last_update_str)
+        samples = self._sensor_samples.setdefault(key, collections.deque())
+
+        if samples:
+            prev_t, prev_c = samples[-1]
+            if counter < prev_c or t < prev_t or (t - prev_t) > RATE_WINDOW:
+                samples.clear()
+                samples.append((t, counter))
+            elif counter > prev_c and t > prev_t:
+                samples.append((t, counter))
+        else:
+            samples.append((t, counter))
+
+        while len(samples) > 2 and (samples[-1][0] - samples[1][0]) >= RATE_WINDOW:
+            samples.popleft()
+
+        if len(samples) < 2:
+            return None
+
+        dt = samples[-1][0] - samples[0][0]
+        dc = samples[-1][1] - samples[0][1]
+        if dt <= 0 or dc <= 0:
+            return None
+
+        return round(dc / dt, 2)
+
     def get_distance_sensor_msg(self, sys_id: int, comp_id: int) -> Optional[SensorModel]:
         """
         Look for a down-facing DISTANCE_SENSOR msg from (sys_id, comp_id)
         """
+        key = (sys_id, comp_id)
         msg = self._mav.get_msg('DISTANCE_SENSOR', sys_id, comp_id, MSG_TIMEOUT)
         if msg is not None and msg['message']['orientation']['type'] == 'MAV_SENSOR_ROTATION_PITCH_270':
-            return SensorModel(distance=msg['message']['current_distance'], sq=msg['message']['signal_quality'])
+            rate = self._measure_sensor_rate(key, msg)
+            return SensorModel(
+                distance=msg['message']['current_distance'],
+                sq=msg['message']['signal_quality'],
+                rate=rate,
+            )
         else:
+            self._sensor_samples.pop(key, None)
             return None
 
     def get_status(self) -> dict[str, any]:
@@ -209,6 +257,7 @@ class SurftrakStatus:
                 self._status.relative_alt_m = None
                 self._status.rangefinder_m = None
         else:
+            self._sensor_samples.clear()
             self._status.vehicle_version = None
             self._status.rngfnd1_min = None
             self._status.rngfnd1_max = None

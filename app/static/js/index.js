@@ -129,6 +129,7 @@ async function getStatus() {
     if (ping) {
         document.getElementById("ping_distance").textContent = (ping['distance'] * 0.01).toFixed(2);
         document.getElementById("ping_sq").textContent = (ping['sq']).toString();
+        document.getElementById("ping_rate").textContent = ping['rate'] != null ? ping['rate'].toFixed(1) : "Unknown";
         el_sensor_ping.className = "status-shown";
         ++num_sensors;
     } else {
@@ -137,6 +138,7 @@ async function getStatus() {
     if (wl_dvl) {
         document.getElementById("wl_dvl_distance").textContent = (wl_dvl['distance'] * 0.01).toFixed(2);
         document.getElementById("wl_dvl_sq").textContent = (wl_dvl['sq']).toString();
+        document.getElementById("wl_dvl_rate").textContent = wl_dvl['rate'] != null ? wl_dvl['rate'].toFixed(1) : "Unknown";
         el_sensor_wl_dvl.className = "status-shown";
         ++num_sensors;
     } else {

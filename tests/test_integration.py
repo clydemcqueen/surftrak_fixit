@@ -29,6 +29,8 @@ def test_web_ui_and_static_files():
     r_index = requests.get(f"{APP_URL}/")
     assert r_index.status_code == 200
     assert "Surftrak status" in r_index.text
+    assert "ping_rate" in r_index.text
+    assert "wl_dvl_rate" in r_index.text
 
     r_css = requests.get(f"{APP_URL}/css/index.css")
     assert r_css.status_code == 200
@@ -37,6 +39,8 @@ def test_web_ui_and_static_files():
     r_js = requests.get(f"{APP_URL}/js/index.js")
     assert r_js.status_code == 200
     assert "getStatus" in r_js.text
+    assert "ping_rate" in r_js.text
+    assert "wl_dvl_rate" in r_js.text
 
 
 def test_status_endpoint():
@@ -170,3 +174,36 @@ def test_fixit_no_btn():
     assert r_status.status_code == 200
     data = r_status.json()
     assert data.get("btn_surftrak") == "BTN0_FUNCTION"
+
+
+def test_distance_sensor_rate():
+    """Verify that DISTANCE_SENSOR incoming rate is measured over the sliding window."""
+    r_tpl = requests.get(f"{M2R_URL}/helper/mavlink?name=DISTANCE_SENSOR")
+    assert r_tpl.status_code == 200
+    msg = r_tpl.json()
+
+    msg["header"]["system_id"] = 1
+    msg["header"]["component_id"] = 194
+    msg["message"]["min_distance"] = 22
+    msg["message"]["max_distance"] = 4444
+    msg["message"]["current_distance"] = 520
+    msg["message"]["mavtype"] = {"type": "MAV_DISTANCE_SENSOR_ULTRASOUND"}
+    msg["message"]["orientation"] = {"type": "MAV_SENSOR_ROTATION_PITCH_270"}
+    msg["message"]["signal_quality"] = 95
+
+    for i in range(22):
+        msg["message"]["time_boot_ms"] = 2000 + i * 100
+        r_post = requests.post(f"{M2R_URL}/mavlink", json=msg)
+        assert r_post.status_code == 200
+        if (i + 1) % 5 == 0:
+            r_status = requests.get(f"{APP_URL}/status")
+            assert r_status.status_code == 200
+        time.sleep(0.1)
+
+    r_status = requests.get(f"{APP_URL}/status")
+    assert r_status.status_code == 200
+    status_data = r_status.json()
+
+    assert status_data.get("ping") is not None
+    assert status_data["ping"].get("rate") is not None
+    assert 5.0 <= status_data["ping"]["rate"] <= 15.0
