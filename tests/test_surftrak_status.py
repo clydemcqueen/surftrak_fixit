@@ -2,7 +2,7 @@ import sys
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 # Add app directory to path
 sys.path.insert(0, str(Path(__file__).parent.parent / "app"))
@@ -17,6 +17,7 @@ class TestSurftrakStatusVersionDetection(unittest.TestCase):
         self.mock_mav.state.return_value = mav_client.MavClient.State.up
         self.mock_mav.get_named_float.return_value = None
         self.mock_mav.get_msg.return_value = None
+        self.mock_mav.discover_msg_sources.return_value = []
 
     def test_version_4_5_detection_and_params(self):
         """Test that vehicle with RNGFND1_MIN_CM is recognized as 4.5."""
@@ -138,6 +139,7 @@ class TestSurftrakStatusSensorRate(unittest.TestCase):
         self.mock_mav.state.return_value = mav_client.MavClient.State.up
         self.mock_mav.get_named_float.return_value = None
         self.mock_mav.get_param.return_value = None
+        self.mock_mav.discover_msg_sources.return_value = []
         self.status = SurftrakStatus(self.mock_mav)
         self.status._t_global_position_int = 1e12
         self.status._t_rangefinder = 1e12
@@ -260,16 +262,21 @@ class TestSurftrakStatusSensorRate(unittest.TestCase):
                 return dvl_msgs[step]
             return None
 
+        self.mock_mav.discover_msg_sources.return_value = [(1, 194), (255, 0)]
         self.mock_mav.get_msg.side_effect = get_msg_side_effect
 
         status1 = self.status.get_status()
-        self.assertIsNone(status1['ping']['rate'])
-        self.assertIsNone(status1['wl_dvl']['rate'])
+        sensors1 = {(s['sys_id'], s['comp_id']): s for s in status1['sensors']}
+        self.assertEqual(sensors1[(1, 194)]['name'], 'Ping rangefinder')
+        self.assertEqual(sensors1[(255, 0)]['name'], 'Water Linked DVL')
+        self.assertIsNone(sensors1[(1, 194)]['rate'])
+        self.assertIsNone(sensors1[(255, 0)]['rate'])
 
         call_idx['step'] = 1
         status2 = self.status.get_status()
-        self.assertEqual(status2['ping']['rate'], 10.0)
-        self.assertEqual(status2['wl_dvl']['rate'], 4.0)
+        sensors2 = {(s['sys_id'], s['comp_id']): s for s in status2['sensors']}
+        self.assertEqual(sensors2[(1, 194)]['rate'], 10.0)
+        self.assertEqual(sensors2[(255, 0)]['rate'], 4.0)
 
     def test_missing_status_time_keys_safe(self):
         self.mock_mav.get_msg.return_value = {
@@ -284,6 +291,123 @@ class TestSurftrakStatusSensorRate(unittest.TestCase):
         self.assertEqual(sensor.distance, 500)
         self.assertEqual(sensor.sq, 95)
         self.assertIsNone(sensor.rate)
+
+
+class TestSurftrakStatusSensorDiscovery(unittest.TestCase):
+    def setUp(self):
+        self.mock_mav = MagicMock()
+        self.mock_mav.state.return_value = mav_client.MavClient.State.up
+        self.mock_mav.get_named_float.return_value = None
+        self.mock_mav.get_param.return_value = None
+        self.status = SurftrakStatus(self.mock_mav)
+        self.status._t_global_position_int = 1e12
+        self.status._t_rangefinder = 1e12
+
+    def test_friendly_name_mapping(self):
+        t0 = 1700000000.0
+        self.mock_mav.get_msg.return_value = make_distance_sensor_msg(t0, 1)
+        s_ardusub = self.status.get_distance_sensor_msg(1, 1)
+        self.assertEqual(s_ardusub.name, 'ArduSub')
+        self.assertTrue(s_ardusub.is_autopilot)
+
+        for key, expected_name in [
+            ((1, 194), 'Ping rangefinder'),
+            ((244, 25), 'Ping (fast_ping)'),
+            ((255, 0), 'Water Linked DVL'),
+            ((0, 197), 'Water Linked DVL'),
+            ((42, 99), 'MAVLink rangefinder'),
+        ]:
+            sensor = self.status.get_distance_sensor_msg(*key)
+            self.assertEqual(sensor.name, expected_name)
+            self.assertFalse(sensor.is_autopilot)
+
+    def test_autopilot_sorted_after_external_sensors(self):
+        t0 = 1700000000.0
+        self.mock_mav.discover_msg_sources.return_value = [(1, 1), (244, 25)]
+        self.mock_mav.get_msg.return_value = make_distance_sensor_msg(t0, 1)
+
+        status = self.status.get_status()
+        sensors = status['sensors']
+        self.assertEqual([(s['sys_id'], s['comp_id']) for s in sensors], [(244, 25), (1, 1)])
+        self.assertFalse(sensors[0]['is_autopilot'])
+        self.assertTrue(sensors[1]['is_autopilot'])
+        self.assertEqual(sensors[1]['name'], 'ArduSub')
+
+    def test_discovery_throttled_to_5_seconds(self):
+        t0 = 1700000000.0
+        now_box = {'t': t0}
+        self.mock_mav.discover_msg_sources.side_effect = [
+            [(1, 194)],
+            [(244, 25)],
+        ]
+        self.mock_mav.get_msg.side_effect = lambda _n, sys_id, comp_id, _to: make_distance_sensor_msg(
+            now_box['t'], 1 if (sys_id, comp_id) == (1, 194) else 10
+        )
+
+        with patch('surftrak_status.time.time', side_effect=lambda: now_box['t']):
+            s1 = self.status.get_status()
+            self.assertEqual(self.mock_mav.discover_msg_sources.call_count, 1)
+            self.assertEqual([(s['sys_id'], s['comp_id']) for s in s1['sensors']], [(1, 194)])
+
+            # Within 5s window -> does not re-discover
+            now_box['t'] = t0 + 2.0
+            self.mock_mav.get_msg.side_effect = lambda _n, sys_id, comp_id, _to: make_distance_sensor_msg(
+                now_box['t'], 2
+            )
+            s2 = self.status.get_status()
+            self.assertEqual(self.mock_mav.discover_msg_sources.call_count, 1)
+            self.assertIn((1, 194), self.status._sensor_samples)
+            self.assertEqual([(s['sys_id'], s['comp_id']) for s in s2['sensors']], [(1, 194)])
+
+            # At +5.0s -> re-discovers and prunes removed sensor samples
+            now_box['t'] = t0 + 5.0
+            s3 = self.status.get_status()
+            self.assertEqual(self.mock_mav.discover_msg_sources.call_count, 2)
+            self.assertNotIn((1, 194), self.status._sensor_samples)
+            self.assertEqual([(s['sys_id'], s['comp_id']) for s in s3['sensors']], [(244, 25)])
+            self.assertEqual(s3['sensors'][0]['name'], 'Ping (fast_ping)')
+
+    def test_transient_discovery_failure_preserves_previous_sensors(self):
+        t0 = 1700000000.0
+        now_box = {'t': t0}
+        self.mock_mav.discover_msg_sources.side_effect = [
+            [(244, 25)],
+            None,
+        ]
+        self.mock_mav.get_msg.return_value = make_distance_sensor_msg(t0, 1)
+
+        with patch('surftrak_status.time.time', side_effect=lambda: now_box['t']):
+            s1 = self.status.get_status()
+            self.assertEqual([(s['sys_id'], s['comp_id']) for s in s1['sensors']], [(244, 25)])
+
+            now_box['t'] = t0 + 5.0
+            s2 = self.status.get_status()
+            self.assertEqual([(s['sys_id'], s['comp_id']) for s in s2['sensors']], [(244, 25)])
+
+    def test_disconnect_clears_sensors_and_resets_discovery_timer(self):
+        t0 = 1700000000.0
+        now_box = {'t': t0}
+        self.mock_mav.discover_msg_sources.return_value = [(244, 25)]
+        self.mock_mav.get_msg.return_value = make_distance_sensor_msg(t0, 1)
+
+        with patch('surftrak_status.time.time', side_effect=lambda: now_box['t']):
+            s1 = self.status.get_status()
+            self.assertEqual(len(s1['sensors']), 1)
+            self.assertEqual(self.mock_mav.discover_msg_sources.call_count, 1)
+
+            # Vehicle goes down
+            now_box['t'] = t0 + 1.0
+            self.mock_mav.state.return_value = mav_client.MavClient.State.down
+            s2 = self.status.get_status()
+            self.assertEqual(s2['sensors'], [])
+            self.assertIsNone(self.status._last_sensor_discovery)
+
+            # Vehicle comes back up before 5s -> discovers immediately
+            now_box['t'] = t0 + 2.0
+            self.mock_mav.state.return_value = mav_client.MavClient.State.up
+            s3 = self.status.get_status()
+            self.assertEqual(len(s3['sensors']), 1)
+            self.assertEqual(self.mock_mav.discover_msg_sources.call_count, 2)
 
 
 if __name__ == "__main__":

@@ -5,8 +5,7 @@ let el_sts_reboot_required = document.getElementById("sts_reboot_required");
 let el_sts_waiting_for_reboot = document.getElementById("sts_waiting_for_reboot");
 
 // MAVLink sensors
-let el_sensor_ping = document.getElementById("sensor_ping");
-let el_sensor_wl_dvl= document.getElementById("sensor_wl_dvl");
+let el_sensors = document.getElementById("sensors");
 
 // Timeouts
 let el_prb_rangefinder_timeout = document.getElementById("prb_rangefinder_timeout");
@@ -51,8 +50,7 @@ const default_json = {
     "mav_state" : -1,  // -1 means BE is down, 0-2 are from the BE
     "reboot_required" : false,
     "vehicle_version" : null,
-    "ping" : null,
-    "wl_dvl" : null,
+    "sensors" : [],
     "prb_rangefinder_timeout" : false,
     "prb_global_position_int_timeout" : false,
     "relative_alt_m" : null,
@@ -98,8 +96,7 @@ async function getStatus() {
         mav_state,
         reboot_required,
         vehicle_version,
-        ping,
-        wl_dvl,
+        sensors,
         prb_rangefinder_timeout,
         prb_global_position_int_timeout,
         relative_alt_m,
@@ -125,24 +122,40 @@ async function getStatus() {
     el_sts_waiting_for_reboot.className = mav_state === 2 ? "status-shown" : "status-hidden";
 
     // MAVLink sensors
-    let num_sensors = 0;
-    if (ping) {
-        document.getElementById("ping_distance").textContent = (ping['distance'] * 0.01).toFixed(2);
-        document.getElementById("ping_sq").textContent = (ping['sq']).toString();
-        document.getElementById("ping_rate").textContent = ping['rate'] != null ? ping['rate'].toFixed(1) : "Unknown";
-        el_sensor_ping.className = "status-shown";
-        ++num_sensors;
-    } else {
-        el_sensor_ping.className = "status-hidden";
-    }
-    if (wl_dvl) {
-        document.getElementById("wl_dvl_distance").textContent = (wl_dvl['distance'] * 0.01).toFixed(2);
-        document.getElementById("wl_dvl_sq").textContent = (wl_dvl['sq']).toString();
-        document.getElementById("wl_dvl_rate").textContent = wl_dvl['rate'] != null ? wl_dvl['rate'].toFixed(1) : "Unknown";
-        el_sensor_wl_dvl.className = "status-shown";
-        ++num_sensors;
-    } else {
-        el_sensor_wl_dvl.className = "status-hidden";
+    const sensor_list = Array.isArray(sensors) ? sensors : [];
+    const num_sensors = sensor_list.filter(s => !s['is_autopilot']).length;
+    el_sensors.replaceChildren();
+    for (const sensor of sensor_list) {
+        const panel = document.createElement("div");
+        panel.className = "status-shown";
+
+        const header = document.createElement("div");
+        header.className = "section-header";
+        header.textContent = `Receiving down-facing DISTANCE_SENSOR messages from ${sensor['name']} (${sensor['sys_id']}, ${sensor['comp_id']})`;
+        panel.appendChild(header);
+
+        const grid = document.createElement("div");
+        grid.className = "grid3-container";
+
+        const cards = [
+            ["Distance (m)", (sensor['distance'] * 0.01).toFixed(2)],
+            ["Signal quality (0-100)", (sensor['sq']).toString()],
+            ["Rate (Hz)", sensor['rate'] != null ? sensor['rate'].toFixed(1) : "Unknown"],
+        ];
+        for (const [labelText, valueText] of cards) {
+            const card = document.createElement("div");
+            card.className = "card";
+            const label = document.createElement("p");
+            label.textContent = labelText;
+            const value = document.createElement("h2");
+            value.textContent = valueText;
+            card.appendChild(label);
+            card.appendChild(value);
+            grid.appendChild(card);
+        }
+
+        panel.appendChild(grid);
+        el_sensors.appendChild(panel);
     }
 
     // Calc kpv, see https://github.com/clydemcqueen/ardusub_surftrak/ for definition

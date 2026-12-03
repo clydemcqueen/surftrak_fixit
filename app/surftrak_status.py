@@ -10,9 +10,22 @@ import mav_client
 
 MSG_TIMEOUT = 1.0
 RATE_WINDOW = 2.0
+SENSOR_DISCOVERY_INTERVAL = 5.0
+
+KNOWN_SENSORS: dict[tuple[int, int], str] = {
+    (1, 1): 'ArduSub',
+    (1, 194): 'Ping rangefinder',
+    (244, 25): 'Ping (fast_ping)',
+    (255, 0): 'Water Linked DVL',
+    (0, 197): 'Water Linked DVL',
+}
 
 
 class SensorModel(pydantic.BaseModel):
+    sys_id: int
+    comp_id: int
+    name: str
+    is_autopilot: bool = pydantic.Field(default=False)
     distance: float = pydantic.Field(default=0.0)
     sq: int = pydantic.Field(default=0)
     rate: Optional[float] = pydantic.Field(default=None)
@@ -26,9 +39,8 @@ class StatusModel(pydantic.BaseModel):
     # Vehicle version: "4.5", "4.7", or None
     vehicle_version: Optional[str] = pydantic.Field(default=None)
 
-    # Sensors that send DISTANCE_SENSOR messages
-    ping: Optional[SensorModel] = pydantic.Field(default=None)
-    wl_dvl: Optional[SensorModel] = pydantic.Field(default=None)
+    # Sensors that send down-facing DISTANCE_SENSOR messages
+    sensors: list[SensorModel] = pydantic.Field(default_factory=list)
 
     # Errors
     prb_rangefinder_timeout: bool = pydantic.Field(default=False)
@@ -80,6 +92,8 @@ class SurftrakStatus:
         self._t_global_position_int: Optional[float] = None
         self._t_rangefinder: Optional[float] = None
         self._sensor_samples: dict[tuple[int, int], collections.deque[tuple[float, int]]] = {}
+        self._discovered_sensors: list[tuple[int, int]] = []
+        self._last_sensor_discovery: Optional[float] = None
 
     def msg_callback(self, msg: any):
         sys_id = msg['header']['system_id']
@@ -158,6 +172,25 @@ class SurftrakStatus:
 
         return round(dc / dt, 2)
 
+    def _discover_sensors(self):
+        """
+        Periodically query mavlink2rest /mavlink/vehicles to discover (sys_id, comp_id)
+        pairs that send DISTANCE_SENSOR messages.
+        """
+        now = time.time()
+        if (
+            self._last_sensor_discovery is None
+            or now - self._last_sensor_discovery >= SENSOR_DISCOVERY_INTERVAL
+        ):
+            discovered = self._mav.discover_msg_sources('DISTANCE_SENSOR')
+            self._last_sensor_discovery = now
+            if discovered is not None:
+                self._discovered_sensors = discovered
+                discovered_set = set(discovered)
+                for key in list(self._sensor_samples.keys()):
+                    if key not in discovered_set:
+                        del self._sensor_samples[key]
+
     def get_distance_sensor_msg(self, sys_id: int, comp_id: int) -> Optional[SensorModel]:
         """
         Look for a down-facing DISTANCE_SENSOR msg from (sys_id, comp_id)
@@ -167,6 +200,10 @@ class SurftrakStatus:
         if msg is not None and msg['message']['orientation']['type'] == 'MAV_SENSOR_ROTATION_PITCH_270':
             rate = self._measure_sensor_rate(key, msg)
             return SensorModel(
+                sys_id=sys_id,
+                comp_id=comp_id,
+                name=KNOWN_SENSORS.get(key, 'MAVLink rangefinder'),
+                is_autopilot=(key == (1, 1)),
                 distance=msg['message']['current_distance'],
                 sq=msg['message']['signal_quality'],
                 rate=rate,
@@ -196,14 +233,16 @@ class SurftrakStatus:
             # Get BTN* params and look for surftrak-related assignments
             self.scan_buttons()
 
-            # DISTANCE_SENSOR messages sent via mavlink2rest will not appear on the socket
+            # DISTANCE_SENSOR messages sent via mavlink2rest _may_ not appear on the socket
             # https://github.com/mavlink/mavlink2rest/issues/93
-            self._status.ping = self.get_distance_sensor_msg(1, 194)
-            self._status.wl_dvl = self.get_distance_sensor_msg(255, 0)
-
-            # Proposed WL DVL comp id: https://github.com/bluerobotics/BlueOS-Water-Linked-DVL/pull/31
-            if self._status.wl_dvl is None:
-                self._status.wl_dvl = self.get_distance_sensor_msg(0, 197)
+            self._discover_sensors()
+            sensors: list[SensorModel] = []
+            for sys_id, comp_id in self._discovered_sensors:
+                sensor = self.get_distance_sensor_msg(sys_id, comp_id)
+                if sensor is not None:
+                    sensors.append(sensor)
+            sensors.sort(key=lambda s: (s.is_autopilot, s.sys_id, s.comp_id))
+            self._status.sensors = sensors
 
             # Sense ArduSub version: 4.5 uses RNGFND1_MIN_CM, 4.7 uses RNGFND1_MIN
             v45_min = self._mav.get_param('RNGFND1_MIN_CM')
@@ -258,6 +297,9 @@ class SurftrakStatus:
                 self._status.rangefinder_m = None
         else:
             self._sensor_samples.clear()
+            self._discovered_sensors = []
+            self._last_sensor_discovery = None
+            self._status.sensors = []
             self._status.vehicle_version = None
             self._status.rngfnd1_min = None
             self._status.rngfnd1_max = None

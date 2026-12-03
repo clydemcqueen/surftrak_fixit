@@ -39,7 +39,7 @@ The extension UI is available at http://localhost:8080/
 
 ---
 
-### Manual
+### Manual, no ROV
 
 Terminal 1: run SITL
 ~~~
@@ -62,4 +62,10 @@ Terminal 3: run _Surftrak Fixit_
 Terminal 4: emulate a MAVLink rangefinder
 ~~~
 ./.venv/bin/python app/fake_rf.py --ping
+~~~
+
+### Manual, with ROV
+
+~~~
+./.venv/bin/python app/main.py --mavlink2rest_url http://192.168.2.2:6040/v1
 ~~~

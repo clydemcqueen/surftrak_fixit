@@ -137,6 +137,34 @@ class MavClient:
 
         return msg
 
+    def discover_msg_sources(self, msg_name: str) -> Optional[list[tuple[int, int]]]:
+        """
+        Query mavlink2rest /mavlink/vehicles and return a sorted list of (sys_id, comp_id)
+        pairs that currently have msg_name. Returns None on HTTP/JSON error.
+        """
+        vehicles = self.get_json('/mavlink/vehicles')
+        if vehicles is None or not isinstance(vehicles, dict):
+            return None
+
+        sources: list[tuple[int, int]] = []
+        for sys_id_str, vehicle in vehicles.items():
+            if not isinstance(vehicle, dict):
+                continue
+            components = vehicle.get('components')
+            if not isinstance(components, dict):
+                continue
+            for comp_id_str, comp in components.items():
+                if not isinstance(comp, dict):
+                    continue
+                messages = comp.get('messages')
+                if isinstance(messages, dict) and msg_name in messages:
+                    try:
+                        sources.append((int(sys_id_str), int(comp_id_str)))
+                    except ValueError:
+                        continue
+
+        return sorted(sources)
+
     def send_msg(self, info: str, msg: dict[str, any]) -> bool:
         """
         Post a MAVLink message to mavlink2rest

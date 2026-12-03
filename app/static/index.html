@@ -32,7 +32,7 @@
         <div class="status-error">RNGFND1_TYPE is 10 (MAVLink), but there are no down-facing DISTANCE_SENSOR messages</div>
     </div>
     <div id="prb_too_many_sensor_msgs" class="status-hidden">
-        <div class="status-error">There are DISTANCE_SENSOR messages from 2 different sources, they may conflict</div>
+        <div class="status-error">There are DISTANCE_SENSOR messages from multiple sources, they may conflict</div>
     </div>
     <div id="prb_bad_type" class="status-hidden">
         <div class="flex-container">
@@ -64,22 +64,7 @@
             <button class="flex-btn" onclick="postFixit('prb_no_btn')">FIX IT</button>
         </div>
     </div>
-    <div id="sensor_ping" class="status-hidden">
-        <div class="section-header">Receiving down-facing DISTANCE_SENSOR messages from a Ping rangefinder</div>
-        <div class="grid3-container">
-            <div class="card"><p>Distance (m)</p><h2 id="ping_distance">Unknown</h2></div>
-            <div class="card"><p>Signal quality (0-100)</p><h2 id="ping_sq">Unknown</h2></div>
-            <div class="card"><p>Rate (Hz)</p><h2 id="ping_rate">Unknown</h2></div>
-        </div>
-    </div>
-    <div id="sensor_wl_dvl" class="status-hidden">
-        <div class="section-header">Receiving down-facing DISTANCE_SENSOR messages from a Water Linked DVL</div>
-        <div class="grid3-container">
-            <div class="card"><p>Distance (m)</p><h2 id="wl_dvl_distance">Unknown</h2></div>
-            <div class="card"><p>Signal quality (0-100)</p><h2 id="wl_dvl_sq">Unknown</h2></div>
-            <div class="card"><p>Rate (Hz)</p><h2 id="wl_dvl_rate">Unknown</h2></div>
-        </div>
-    </div>
+    <div id="sensors"></div>
     <div class="section-header">ArduSub state</div>
     <div class="grid3-container">
         <div class="card"><p>ArduSub version</p><h2 id="ardusub_version_card">Unknown</h2></div>
@@ -100,6 +85,6 @@
         <div class="card"><p>RNGFND_SQ_MIN (0-100)</p><h4 id="rngfnd_sq_min_card">Unknown</h4></div>
         <div class="card"><p>Surftrak button assignment</p><h4 id="btn_surftrak_card">Unknown</h4></div>
     </div>
-    <script src="/js/index.js?time=1796066760000"></script>
+    <script src="/js/index.js?time=1796159200000"></script>
 </body>
 </html>
